@@ -4,15 +4,13 @@ import { TAPE_SIZES, type LabelLayer, type LabelNodeData, type LabelPose, type T
 import { migratePersistedScene } from './docMigrate';
 import { bumpNodeIdCounter } from './nodeIds';
 import type { LabelConfig } from './useLabelConfig';
-
-/** Autosaved document (scene + tape config) — restored on load so a refresh
- *  doesn't lose the label being edited. */
-const DOC_KEY = 'lbx-editor.doc';
+import { DOC_KEY, restoreAutosave } from './autosaveStore';
 
 /**
  * Restores the autosaved document once on mount (before the save effect ever
  * writes), then debounce-saves scene + tape config on every committed change.
- * Corrupt/stale snapshots are discarded, quota failures skipped — persistence
+ * A snapshot that fails to restore is set aside rather than deleted, and
+ * saving stays off if it can't be; quota failures are skipped — persistence
  * must never take the editor down.
  */
 export function useAutosave(
@@ -24,12 +22,11 @@ export function useAutosave(
   const { setTapeSize, setManualLength, setAutoLength, setCutMarks } = config;
 
   const restoredRef = useRef(false);
+  const canSaveRef = useRef(true);
   useEffect(() => {
     if (restoredRef.current) return;
     restoredRef.current = true;
-    const raw = localStorage.getItem(DOC_KEY);
-    if (!raw) return;
-    try {
+    canSaveRef.current = restoreAutosave(() => localStorage, (raw) => {
       const doc = JSON.parse(raw) as {
         tapeSize?: TapeSize;
         autoLength?: boolean;
@@ -51,12 +48,11 @@ export function useAutosave(
         scene.loadState(migratePersistedScene(doc.scene));
         bumpNodeIdCounter(scene.nodes.keys());
       }
-    } catch {
-      localStorage.removeItem(DOC_KEY);
-    }
+    });
   }, [scene]);
 
   useEffect(() => {
+    if (!canSaveRef.current) return;
     const handle = setTimeout(() => {
       try {
         localStorage.setItem(
